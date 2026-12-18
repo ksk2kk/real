@@ -1,0 +1,29 @@
+# Copy BOTH `skills/real/scripts/audit_scan.py` (e.g. into `scripts/audit_scan.py`)
+# and this workflow into `.github/workflows/real-audit.yml`.
+# Do NOT `git clone` an unpinned floating branch inside CI — pin local vendored
+# code (or an immutable 40-char commit SHA) so upstream branch tampering cannot
+# execute arbitrary code in your CI runner.
+name: Real Weekly Audit
+
+on:
+  schedule:
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Run vendored deterministic read-only scan
+        run: |
+          set -o pipefail
+          python3 scripts/audit_scan.py . --run-external --fail-on-findings | tee -a "$GITHUB_STEP_SUMMARY"

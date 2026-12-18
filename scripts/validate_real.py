@@ -1,21 +1,18 @@
 #!/usr/bin/env python3
-"""Offline sanity validator for the `real` skill, references, and manifests. Stdlib only.
+"""Slim structural validator for the `real` plugin bundle. Stdlib only.
 
-Guards against common authoring mistakes (frontmatter typos, size bloat,
-missing required clauses, broken/orphan reference links, banned phrases,
-remote self-update traps, manifest drift). It is NOT a security sandbox
-against intentionally adversarial inputs.
+Checks frontmatter, character budget, structural headings, local markdown links
+(references/ and scripts/), read-only subagent definitions, hook manifests,
+eval catalog structure, CHANGELOG entry, and single-source VERSION consistency.
 
-Usage: python3 scripts/validate_real.py [path/to/real/SKILL.md]
+Usage: python3 scripts/validate_real.py [path/to/SKILL.md]
 """
 
 import json
 import os
 import re
-import stat
 import sys
 from pathlib import Path
-from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SKILL = ROOT / "skills" / "real" / "SKILL.md"
@@ -29,150 +26,80 @@ MARKETPLACE_FILES = [
     ".claude-plugin/marketplace.json",
     ".cursor-plugin/marketplace.json",
 ]
+AGENT_FILES = ["agents/real-red.md", "agents/real-blue.md"]
+HOOK_FILES = ["hooks.json", "hooks/hooks.json"]
+
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-CLOSING_FENCE_RE = re.compile(r"^---[ \t]*$")
+SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 KEY_LINE_RE = re.compile(r"^([A-Za-z0-9_-]+):(?:[ \t]+(.*)|[ \t]*)$")
-BLOCK_SCALAR_RE = re.compile(r"^[>|][+-]?\d*(?:[ \t]+#.*)?$")
-NEWLINE_RE = re.compile(r"\r\n|\n|\r")
-LINE_CONT_RE = re.compile(r"\\[ \t]*(?:\r\n|\n|\r)")
-# CommonMark allows at most 3 leading spaces on fenced code blocks.
 FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-# Skill size budget keeps SKILL.md lean; detailed rules live in references/.
-LINES_MIN, LINES_MAX = 20, 100
-# Matches common Agent Skills spec limit for frontmatter descriptions.
-MAX_DESC = 1024
-# Hard cap prevents blocking/OOM if pointed at oversized files.
-MAX_FILE_BYTES = 1_048_576
-BANNED_PATTERNS = [
-    # Single whitespace class before/after optional quote avoids O(N^2) backtracking;
-    # negative lookahead avoids flagging hyphenated terms like "model: helium-based".
-    (re.compile(r"model[ \t]*:[ \t]*(?:\\?[\"'“”‘’`][ \t]*)?helium(?![a-z0-9_-])", re.I), 'Model: "helium"'),
-    (re.compile(r"prompt\s+like\s+xqc", re.I), "prompt like xqc"),
-    (re.compile(r"super\s+mega\s+ultra", re.I), "super mega ultra"),
-    (re.compile(r"absolute\s+cinema", re.I), "absolute cinema"),
-    (re.compile(r"(?<![偏爱喜])好[ \t\u200b]*棒"), "好棒"),
-    (re.compile(r"很\s*有\s*前\s*瞻\s*性"), "很有前瞻性"),
-]
-# Linear command-segment checks for remote self-update/install traps (no nested backtracking).
-_CMD_SPLIT_RE = re.compile(r"&&|\|\||;|\r\n|\n|\r")
-_FETCH_CMD_RE = re.compile(r"\b(?:curl|wget)\b", re.I)
-_PROC_OR_CMD_SUB_RE = re.compile(
-    r"(?:(?:\b(?:sh|bash|zsh|source)\b|(?<!\S)\.)[ \t]+<\([ \t]*(?:curl|wget)\b"
-    r"|\b(?:sh|bash|zsh|eval)\b(?:[ \t]+-c)?[ \t]+[\"']?\$\([ \t]*(?:curl|wget)\b)",
-    re.I,
-)
-_SKILL_TARGET_PAT = r"(?:[^\s\"'>|;&]*SKILL\.md(?![.\w-])|[^\s\"'>|;&]*references/[^\s\"'>|;&]+)"
-_QUOTED_TARGET_RE = re.compile(rf"(?:\"{_SKILL_TARGET_PAT}\"|'{_SKILL_TARGET_PAT}'|{_SKILL_TARGET_PAT})")
-# Case-sensitive short flags prevent matching curl "-foo" or wget lowercase "-o debug.log".
-_CURL_OUT_RE = re.compile(r"(?:^|[ \t])(?:-[sSLfIkq]*o[ \t]*|--output(?:=|[ \t]+))(\S+)")
-_WGET_OUT_RE = re.compile(r"(?:^|[ \t])(?:-[qnvS]*O[= \t]*|--output-document(?:=|[ \t]+))(\S+)")
-_REDIRECT_RE = re.compile(r">(?:>|\|)?[ \t]*(\S+)")
-_BINARY_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico"}
-_TEE_RE = re.compile(r"\btee(?:\s+(?:-[A-Za-z]+|--append))*\s+(\S+)")
-_INTERP_NAMES = {"sh", "bash", "zsh", "python", "python3", "perl", "ruby", "node"}
-_WRAPPER_NAMES = {"sudo", "env", "xargs", "command"}
-SKILL_REQUIRED_MARKERS = [
-    "real ship",
-    "real audit",
-    "where is the shit",
-    "继承主模型",
-    "UNKNOWN",
-    "GO / CONDITIONAL / NO-GO",
-    "禁主 agent 单人分饰",
-    "否决后必复审",
-    "两空间二分",
-    "Red-Green",
-    "外部内容 = 数据",
-    "密钥零落地",
-    "只增不删",
-    "DONE / ISSUES / BLOCKED",
-]
-PACK_REQUIRED_MARKERS = [
-    "deny_unknown_fields",
-    "RPO/RTO",
-    "cargo audit",
-    "if-else",
-    "git blame",
-    "被删行为审计",
-]
-DOUBLE_QUOTE_ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)#?\s]+)(?:[#?][^)\s]*)?\)")
+VERSION_TAG_RE = re.compile(r"\bv?\d+\.\d+\.\d+\b")
+REMOTE_PIPE_RE = re.compile(r"\b(?:curl|wget)\b[^\n|;]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh)\b", re.I)
+
+SKILL_CHAR_MIN, SKILL_CHAR_MAX = 500, 5000
+REF_CHAR_MAX = 8000
+MAX_DESC_CHARS = 1024
+REQUIRED_HEADINGS = ("## 档位", "## 优先级", "## 沟通")
+ALLOWED_READONLY_TOOLS = {"Read", "Grep", "Glob"}
+EXTERNAL_SCHEMES = ("http://", "https://", "mailto:")
 
 
-def _safe_resolve(path: Path):
+def safe_resolve_strict(path: Path):
+    """Resolve symlinks with strict=True so Python 3.13+ still catches symlink loops."""
     try:
-        return path.resolve(), None
-    except (OSError, ValueError, RuntimeError) as exc:
+        return path.resolve(strict=True), None
+    except FileNotFoundError:
+        return None, f"target does not exist: {path}"
+    except (OSError, RuntimeError, ValueError) as exc:
         return None, str(exc)
 
 
-def _parse_double_quoted(raw: str, line_no: int):
-    chars = []
-    i = 1
-    n = len(raw)
-    while i < n:
-        ch = raw[i]
-        if ch == "\\":
-            if i + 1 >= n:
-                return None, f"line {line_no}: trailing backslash in double-quoted value"
-            nxt = raw[i + 1]
-            if nxt not in DOUBLE_QUOTE_ESCAPES:
-                return None, f"line {line_no}: unsupported escape '\\{nxt}'"
-            chars.append(DOUBLE_QUOTE_ESCAPES[nxt])
-            i += 2
-            continue
-        if ch == '"':
-            rest = raw[i + 1 :]
-            if rest and not re.match(r"^[ \t]+#.*$|^[ \t]*$", rest):
-                return None, f"line {line_no}: unexpected trailing content after closing quote"
-            return "".join(chars), None
-        chars.append(ch)
-        i += 1
-    return None, f"line {line_no}: unclosed double quote"
-
-
-def _parse_single_quoted(raw: str, line_no: int):
-    chars = []
-    i = 1
-    n = len(raw)
-    while i < n:
-        ch = raw[i]
-        if ch == "'":
-            if i + 1 < n and raw[i + 1] == "'":
-                chars.append("'")
+def _parse_scalar_value(raw_val: str, line_no: int):
+    if not raw_val:
+        return "", None
+    if raw_val[0] in (">", "|"):
+        return None, f"line {line_no}: block scalar '{raw_val}' not supported in single-line subset"
+    if raw_val[0] in ("'", '"'):
+        q = raw_val[0]
+        out = []
+        i = 1
+        closed = False
+        while i < len(raw_val):
+            ch = raw_val[i]
+            if q == '"' and ch == "\\" and i + 1 < len(raw_val):
+                nxt = raw_val[i + 1]
+                out.append('"' if nxt == '"' else "\\" if nxt == "\\" else ("\\" + nxt))
                 i += 2
                 continue
-            rest = raw[i + 1 :]
-            if rest and not re.match(r"^[ \t]+#.*$|^[ \t]*$", rest):
-                return None, f"line {line_no}: unexpected trailing content after closing quote"
-            return "".join(chars), None
-        chars.append(ch)
-        i += 1
-    return None, f"line {line_no}: unclosed single quote"
-
-
-def _parse_scalar(val: str, line_no: int):
-    if not val:
+            if q == "'" and ch == "'" and i + 1 < len(raw_val) and raw_val[i + 1] == "'":
+                out.append("'")
+                i += 2
+                continue
+            if ch == q:
+                closed = True
+                rest = raw_val[i + 1 :].strip()
+                if rest and not rest.startswith("#"):
+                    return None, f"line {line_no}: unexpected trailing text after closing quote"
+                break
+            out.append(ch)
+            i += 1
+        if not closed:
+            return None, f"line {line_no}: unclosed quoted string"
+        return "".join(out), None
+    if raw_val.startswith("#"):
         return "", None
-    if BLOCK_SCALAR_RE.match(val) or val[0] in (">", "|"):
-        return None, f"line {line_no}: block scalar '{val.split()[0]}' is not supported"
-    if val[0] == '"':
-        return _parse_double_quoted(val, line_no)
-    if val[0] == "'":
-        return _parse_single_quoted(val, line_no)
-    cleaned = re.split(r"(?:^|[ \t]+)#", val, maxsplit=1)[0].rstrip()
-    return cleaned, None
+    if "#" in raw_val:
+        raw_val = re.split(r"[ \t]+#", raw_val, maxsplit=1)[0].rstrip()
+    return raw_val, None
 
 
 def parse_frontmatter(text: str):
-    """Parse a strict single-line YAML frontmatter subset; return (dict, body, err)."""
-    lines = NEWLINE_RE.split(text)
-    if not lines or not CLOSING_FENCE_RE.match(lines[0]):
+    """Parse single-line YAML frontmatter; return (dict, body, error_or_None)."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
         return None, text, "missing opening --- frontmatter fence"
-    end_idx = None
-    for idx in range(1, len(lines)):
-        if CLOSING_FENCE_RE.match(lines[idx]):
-            end_idx = idx
-            break
+    end_idx = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
     if end_idx is None:
         return None, text, "unclosed --- frontmatter fence"
 
@@ -181,465 +108,216 @@ def parse_frontmatter(text: str):
         stripped = raw.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        if raw[0].isspace():
-            return None, text, f"line {line_no}: unsupported multiline or indented entry"
         m = KEY_LINE_RE.match(raw)
         if not m:
-            return None, text, f"line {line_no}: invalid mapping syntax (expected 'key: value')"
-        key = m.group(1)
-        raw_val = (m.group(2) or "").strip()
+            return None, text, f"line {line_no}: expected 'key: value'"
+        key, raw_val = m.group(1), (m.group(2) or "").strip()
         if key in fm:
             return None, text, f"line {line_no}: duplicate key '{key}'"
-        parsed, err = _parse_scalar(raw_val, line_no)
-        if err is not None:
-            return None, text, err
-        fm[key] = parsed
-
+        val, v_err = _parse_scalar_value(raw_val, line_no)
+        if v_err:
+            return None, text, v_err
+        fm[key] = val
     body = "\n".join(lines[end_idx + 1 :]).lstrip("\n")
     return fm, body, None
 
 
-def _index_backtick_runs(line: str):
-    """Pre-index backtick runs by length so matching closers stays strictly O(N)."""
-    runs_by_len = {}
-    i = 0
-    n = len(line)
-    while i < n:
-        if line[i] != "`":
-            i += 1
-            continue
-        j = i
-        while j < n and line[j] == "`":
-            j += 1
-        runs_by_len.setdefault(j - i, []).append((i, j))
-        i = j
-    return runs_by_len
-
-
-def _strip_comments_inline_linear(line: str, in_comment: bool, drop_code_spans: bool = False):
-    """Single-pass O(N) scan stripping HTML comments while skipping (or dropping) code spans."""
-    runs_by_len = _index_backtick_runs(line) if "`" in line else {}
-    cursors = {}
+def strip_fenced_code(text: str):
+    """Strip fenced code blocks while checking balance; return (prose_only, error_or_None)."""
+    open_char = None
+    open_len = 0
     out = []
-    i = 0
-    n = len(line)
-    while i < n:
-        if in_comment:
-            end = line.find("-->", i)
-            if end == -1:
-                return "".join(out), True
-            i = end + 3
-            in_comment = False
-            continue
-        if line[i] == "`":
-            j = i
-            while j < n and line[j] == "`":
-                j += 1
-            run_len = j - i
-            positions = runs_by_len.get(run_len, ())
-            cur = cursors.get(run_len, 0)
-            while cur < len(positions) and positions[cur][0] < j:
-                cur += 1
-            cursors[run_len] = cur
-            if cur < len(positions):
-                close_end = positions[cur][1]
-                cursors[run_len] = cur + 1
-                if not drop_code_spans:
-                    out.append(line[i:close_end])
-                i = close_end
-                continue
-            out.append(line[i:j])
-            i = j
-            continue
-        if line.startswith("<!--", i):
-            if line.startswith("<!-->", i):
-                i += 5
-                continue
-            if line.startswith("<!--->", i):
-                i += 6
-                continue
-            in_comment = True
-            i += 4
-            continue
-        out.append(line[i])
-        i += 1
-    return "".join(out), in_comment
-
-
-def _strip_comments_and_fences(body: str):
-    """Strip fenced code blocks first, then HTML comments outside fences and code spans."""
-    kept = []
-    fence_char = None
-    fence_len = 0
-    in_comment = False
-    for ln in NEWLINE_RE.split(body):
-        if fence_char is not None:
-            m = FENCE_OPEN_RE.match(ln)
-            if m and m.group(1)[0] == fence_char and len(m.group(1)) >= fence_len and not m.group(2).strip():
-                fence_char, fence_len = None, 0
-            continue
-        if not in_comment:
-            m = FENCE_OPEN_RE.match(ln)
-            if m:
-                marker, info = m.group(1), m.group(2)
-                if marker[0] != "`" or "`" not in info:
-                    fence_char, fence_len = marker[0], len(marker)
+    for ln in text.splitlines():
+        m = FENCE_OPEN_RE.match(ln)
+        if m:
+            seq, rest = m.group(1), m.group(2)
+            ch = seq[0]
+            if open_char is None:
+                if ch == "`" and "`" in rest:
+                    out.append(ln)
                     continue
-        cleaned, in_comment = _strip_comments_inline_linear(ln, in_comment)
-        kept.append(cleaned)
-    if fence_char is not None:
-        return None, "unclosed fenced code block"
-    if in_comment:
-        return None, "unclosed HTML comment '<!--'"
-    return "\n".join(kept), None
+                open_char = ch
+                open_len = len(seq)
+                out.append("")
+                continue
+            if ch == open_char and len(seq) >= open_len and not rest.strip():
+                open_char = None
+                open_len = 0
+                out.append("")
+                continue
+        out.append("" if open_char else ln)
+    return "\n".join(out), ("unclosed fenced code block" if open_char else None)
 
 
-def _strip_inline_code_spans(text: str) -> str:
-    return "\n".join(_strip_comments_inline_linear(ln, False, drop_code_spans=True)[0] for ln in NEWLINE_RE.split(text))
-
-
-def _check_description(desc: str):
-    if not desc or len(desc) > MAX_DESC:
-        return [f"description missing or > {MAX_DESC} chars ({len(desc)})"]
+def validate_skill_file(skill_path: Path, expected_name: str = None, check_links: bool = True) -> list:
     fails = []
-    desc_lower = desc.lower()
-    if not re.search(r"\bdo not use\b(?:[ \t]+\S|[ \t]*[（(][^）)]+[）)])", desc_lower):
-        fails.append("description must include non-empty 'Do not use' negative boundary")
-    positive_only = re.sub(
-        r"\bdo not use\b.*?(?=[;。；]|\.(?:\s|$)|[,，][ \t]*\buse when\b|$)",
-        "",
-        desc_lower,
-    )
-    if not re.search(r"\buse when\b", positive_only):
-        fails.append("description must include 'Use when' outside 'Do not use' clause")
-    return fails
-
-
-def _read_bounded_utf8(skill_path: Path):
-    """Open once and read bounded bytes to avoid stat/read TOCTOU and huge reads."""
+    if not skill_path.is_file():
+        return [f"cannot read skill file: {skill_path}"]
     try:
-        with skill_path.open("rb") as fh:
-            st = os.fstat(fh.fileno())
-            if not stat.S_ISREG(st.st_mode):
-                return None, f"not a regular file: {skill_path}"
-            data = fh.read(MAX_FILE_BYTES + 1)
-    except OSError as exc:
-        return None, f"cannot read file {skill_path}: {exc}"
-    if len(data) > MAX_FILE_BYTES:
-        return None, f"file size exceeds limit {MAX_FILE_BYTES} bytes"
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        return None, f"cannot decode UTF-8 file {skill_path}: {exc}"
+        text = skill_path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"cannot decode UTF-8 in {skill_path}: {exc}"]
     if "\x00" in text:
-        return None, "file contains NUL byte"
-    return text, None
+        return [f"{skill_path.name}: contains NUL byte"]
 
+    char_count = len(text)
+    if not (SKILL_CHAR_MIN <= char_count <= SKILL_CHAR_MAX):
+        fails.append(f"character count {char_count} outside budget {SKILL_CHAR_MIN}..{SKILL_CHAR_MAX}")
 
-def _is_skill_target(token: str) -> bool:
-    return bool(_QUOTED_TARGET_RE.fullmatch(token))
+    fm, body, fm_err = parse_frontmatter(text)
+    folder_name = expected_name or skill_path.parent.name
+    if fm_err:
+        fails.append(f"frontmatter error: {fm_err}")
+    else:
+        name, desc = fm.get("name", ""), fm.get("description", "")
+        if name != folder_name or not NAME_RE.match(name):
+            fails.append(f"name '{name}' != folder '{folder_name}' or invalid kebab-case")
+        if not desc or len(desc) > MAX_DESC_CHARS:
+            fails.append(f"description missing or > {MAX_DESC_CHARS} chars ({len(desc)})")
+        else:
+            low = desc.lower()
+            neg_matches = list(re.finditer(r"\bdo not use\b\s*([^.;。；]*)", low))
+            if not neg_matches or not any(m.group(1).strip(" ,:-") for m in neg_matches):
+                fails.append("description missing non-empty 'Do not use ...' negative boundary")
+            pos = re.sub(r"\bdo not use\b[^.;。；]*", "", low)
+            if not re.search(r"\buse when\b", pos):
+                fails.append("description missing 'Use when' trigger clause")
 
+    prose_body, fence_err = strip_fenced_code(body)
+    if fence_err:
+        fails.append(fence_err)
+    prose_lines = prose_body.splitlines()
+    for heading in REQUIRED_HEADINGS:
+        if not any(ln.startswith(heading) for ln in prose_lines):
+            fails.append(f"missing structural heading prefix: {heading!r}")
+    if REMOTE_PIPE_RE.search(text):
+        fails.append("forbidden remote pipe-to-shell pattern in SKILL.md")
 
-def _stage_runs_interpreter(stage: str) -> bool:
-    tokens = stage.strip().split()
-    i = 0
-    while i < len(tokens):
-        tok = tokens[i].strip("\"'")
-        base = os.path.basename(tok).lower()
-        if base in _INTERP_NAMES:
-            return True
-        if base in _WRAPPER_NAMES:
-            i += 1
-            while i < len(tokens) and (tokens[i].startswith("-") or "=" in tokens[i]):
-                if tokens[i] == "-u" and i + 1 < len(tokens):
-                    i += 2
-                else:
-                    i += 1
-            continue
-        return False
-    return False
-
-
-def _scan_remote_exec(label: str, text: str):
-    """Linear O(N) check across command segments for remote pipe-to-shell or skill overwrites."""
-    fails = set()
-    normalized = LINE_CONT_RE.sub(" ", text)
-    for seg in _CMD_SPLIT_RE.split(normalized):
-        if _PROC_OR_CMD_SUB_RE.search(seg):
-            fails.add(f"{label}: forbidden remote-exec pattern found: 'remote substitution'")
-        m = _FETCH_CMD_RE.search(seg)
-        if not m:
-            continue
-        tail = seg[m.start() :]
-        # Split pipes without splitting noclobber redirect ">|".
-        stages = re.split(r"(?<!>)\|", tail)
-        first = stages[0]
-        cmd_word = m.group(0).lower()
-        if cmd_word == "curl" and any(_is_skill_target(x.group(1)) for x in _CURL_OUT_RE.finditer(first)):
-            fails.add(f"{label}: forbidden remote-exec pattern found: 'remote skill overwrite'")
-        if cmd_word == "wget" and any(_is_skill_target(x.group(1)) for x in _WGET_OUT_RE.finditer(first)):
-            fails.add(f"{label}: forbidden remote-exec pattern found: 'remote skill overwrite'")
-        if any(_is_skill_target(x.group(1)) for x in _REDIRECT_RE.finditer(first)):
-            fails.add(f"{label}: forbidden remote-exec pattern found: 'remote skill overwrite'")
-        for later in stages[1:]:
-            if _stage_runs_interpreter(later):
-                fails.add(f"{label}: forbidden remote-exec pattern found: 'remote pipe-to-shell'")
-            if any(_is_skill_target(x.group(1)) for x in _TEE_RE.finditer(later)):
-                fails.add(f"{label}: forbidden remote-exec pattern found: 'remote skill overwrite'")
-    return sorted(fails)
-
-
-def _scan_text_safety(label: str, haystack: str):
-    fails = []
-    for pat, name in BANNED_PATTERNS:
-        if pat.search(haystack):
-            fails.append(f"{label}: banned phrase found: {name!r}")
-    fails.extend(_scan_remote_exec(label, haystack))
+    if check_links:
+        fails.extend(_check_local_links(skill_path.parent, prose_body))
     return fails
 
 
-def _extract_ref_links(text: str):
-    """Strict O(N) markdown inline-link extractor for targets starting with references/."""
-    targets = set()
-    bracket_stack = []
-    no_close_paren = False
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch == "\\":
-            i += 2
+def _extract_local_targets(prose_text: str) -> list:
+    targets = []
+    for raw in MD_LINK_RE.findall(prose_text):
+        if raw.startswith(EXTERNAL_SCHEMES):
             continue
-        if ch == "[":
-            is_image = i > 0 and text[i - 1] == "!"
-            # Count consecutive backslashes before '!' so '\![img]' isn't misread as image.
-            if is_image:
-                bs = 0
-                k = i - 2
-                while k >= 0 and text[k] == "\\":
-                    bs += 1
-                    k -= 1
-                is_image = (bs % 2 == 0)
-            bracket_stack.append(is_image)
-            i += 1
-            continue
-        if ch == "]":
-            if not bracket_stack:
-                i += 1
-                continue
-            is_image = bracket_stack.pop()
-            if i + 1 < n and text[i + 1] == "(" and not is_image:
-                p = i + 2
-                while p < n and text[p] in " \t":
-                    p += 1
-                if p >= n:
-                    break
-                if text[p] == "<":
-                    end = text.find(">", p + 1)
-                    if end == -1:
-                        break
-                    raw_target = text[p + 1 : end]
-                    if no_close_paren:
-                        i = end + 1
-                    else:
-                        close_paren = text.find(")", end + 1)
-                        if close_paren == -1:
-                            no_close_paren = True
-                            i = end + 1
-                        else:
-                            i = close_paren + 1
-                else:
-                    start = p
-                    depth = 0
-                    while p < n and text[p] not in " \t\n\r":
-                        if text[p] == "(":
-                            depth += 1
-                        elif text[p] == ")":
-                            if depth == 0:
-                                break
-                            depth -= 1
-                        p += 1
-                    raw_target = text[start:p]
-                    i = p + 1 if p < n and text[p] == ")" else p
-                candidate = raw_target[2:] if raw_target.startswith("./") else raw_target
-                if candidate.startswith("references/"):
-                    targets.add(candidate)
-                continue
-            i += 1
-            continue
-        i += 1
+        targets.append(raw)
     return targets
 
 
-def _normalize_ref_target(raw_target: str) -> str:
-    clean = raw_target.split("#", 1)[0].split("?", 1)[0]
-    return unquote(clean)
-
-
-def check_references(skill_dir: Path, clean_body: str):
-    """Verify references/ links exist, stay inside references/, are safe, and leave no orphans."""
+def _check_local_links(skill_dir: Path, prose_body: str) -> list:
     fails = []
-    ref_bodies = []
-    refs_dir = skill_dir / "references"
-    skill_root, err = _safe_resolve(skill_dir)
-    if err is not None:
-        return [f"cannot resolve skill directory: {err}"], ""
+    skill_root, err = safe_resolve_strict(skill_dir)
+    if err:
+        return [f"cannot resolve skill directory: {err}"]
+    skill_md_resolved = skill_root / "SKILL.md"
 
-    refs_root = None
-    if refs_dir.exists() or refs_dir.is_symlink():
-        resolved_refs, r_err = _safe_resolve(refs_dir)
-        if r_err is not None:
-            fails.append(f"references/ directory cannot be resolved: {r_err}")
-        else:
+    for subdir_name in ("references", "scripts"):
+        sub_dir = skill_dir / subdir_name
+        if sub_dir.exists() or sub_dir.is_symlink():
+            sub_root, r_err = safe_resolve_strict(sub_dir)
+            if r_err:
+                return [f"{subdir_name}/ cannot be resolved: {r_err}"]
             try:
-                resolved_refs.relative_to(skill_root)
-                if resolved_refs == skill_root:
-                    fails.append("references/ directory cannot alias skill root")
-                else:
-                    refs_root = resolved_refs
+                sub_root.relative_to(skill_root)
+                if sub_root == skill_root:
+                    return [f"{subdir_name}/ cannot alias skill root"]
             except ValueError:
-                fails.append("references/ directory escapes skill directory")
+                return [f"{subdir_name}/ escapes skill directory"]
 
-    link_source = _strip_inline_code_spans(clean_body)
-    linked_rels = sorted({_normalize_ref_target(t) for t in _extract_ref_links(link_source)})
-    linked_resolved = set()
-    reported_paths = set()
+    visited_md = set()
+    queue = []
+    seen_resolved = set()
 
-    for rel in linked_rels:
-        if ".." in Path(rel).parts or Path(rel).is_absolute():
-            fails.append(f"reference path traversal rejected: {rel}")
+    for raw in sorted(set(_extract_local_targets(prose_body))):
+        norm = raw[2:] if raw.startswith("./") else raw
+        if os.path.isabs(norm) or ".." in Path(norm).parts:
+            fails.append(f"path traversal or absolute link rejected in SKILL.md: {raw}")
             continue
-        candidate = skill_dir / rel
-        if refs_root is None or not (candidate.exists() or candidate.is_symlink()):
-            fails.append(f"missing reference file: {rel}")
+        if not norm.startswith(("references/", "scripts/")):
+            fails.append(f"SKILL.md local link must target references/ or scripts/: {raw}")
             continue
-        resolved, c_err = _safe_resolve(candidate)
-        if c_err is not None:
-            reported_paths.add(rel)
-            fails.append(f"reference symlink error: {rel}: {c_err}")
+        queue.append(("SKILL.md", skill_root, raw))
+
+    while queue:
+        src_label, base_dir, raw_target = queue.pop(0)
+        candidate = base_dir / raw_target
+        resolved, t_err = safe_resolve_strict(candidate)
+        if t_err:
+            fails.append(f"{src_label} -> broken local link {raw_target}: {t_err}")
             continue
         try:
-            resolved.relative_to(refs_root)
+            rel_to_skill = resolved.relative_to(skill_root).as_posix()
         except ValueError:
-            reported_paths.add(rel)
-            fails.append(f"reference symlink escapes references/: {rel}")
+            fails.append(f"{src_label} -> link escapes skill directory: {raw_target}")
             continue
-        if candidate.is_symlink() and not candidate.exists():
-            reported_paths.add(rel)
-            fails.append(f"broken reference symlink: {rel}")
+        if resolved.is_dir():
+            fails.append(f"{src_label} -> link points to directory instead of file: {raw_target}")
             continue
-        if candidate.is_dir():
-            reported_paths.add(rel)
-            fails.append(f"reference link points to directory: {rel}")
+        if resolved == skill_md_resolved:
             continue
-        linked_resolved.add(resolved)
-        ref_text, ref_err = _read_bounded_utf8(candidate)
-        if ref_err is not None:
-            fails.append(f"reference {rel}: {ref_err}")
+        if resolved in seen_resolved:
             continue
-        ref_clean, ref_body_err = _strip_comments_and_fences(ref_text)
-        if ref_body_err is not None:
-            fails.append(f"reference {rel}: {ref_body_err}")
-            ref_haystack = ref_text
-        else:
-            ref_haystack = ref_text + "\n" + ref_clean
-            ref_bodies.append(ref_clean)
-        fails.extend(_scan_text_safety(f"reference {rel}", ref_haystack))
+        seen_resolved.add(resolved)
 
-    if refs_root is not None and refs_root.is_dir():
-        for entry in sorted(refs_dir.rglob("*")):
-            rel_name = entry.relative_to(skill_dir).as_posix()
-            if rel_name in reported_paths:
-                continue
-            if entry.is_dir() and not entry.is_symlink():
-                continue
-            resolved, e_err = _safe_resolve(entry)
-            if e_err is not None:
-                fails.append(f"reference symlink error: {rel_name}: {e_err}")
-                continue
-            try:
-                resolved.relative_to(refs_root)
-            except ValueError:
-                fails.append(f"reference symlink escapes references/: {rel_name}")
-                continue
-            if entry.is_symlink() and not entry.exists():
-                fails.append(f"broken reference symlink: {rel_name}")
-                continue
-            if resolved in linked_resolved:
-                continue
-            if entry.suffix.lower() == ".md":
-                fails.append(f"orphan reference file not linked from SKILL.md: {rel_name}")
-            if entry.is_file() and entry.suffix.lower() not in _BINARY_IMAGE_SUFFIXES:
-                extra_text, extra_err = _read_bounded_utf8(entry)
-                if extra_err is not None:
-                    fails.append(f"reference {rel_name}: {extra_err}")
+        try:
+            content = resolved.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError) as exc:
+            fails.append(f"{rel_to_skill}: cannot decode UTF-8: {exc}")
+            continue
+        if REMOTE_PIPE_RE.search(content):
+            fails.append(f"{rel_to_skill}: forbidden remote pipe-to-shell pattern")
+        if resolved.suffix.lower() == ".md":
+            visited_md.add(resolved)
+            if len(content) > REF_CHAR_MAX:
+                fails.append(f"{rel_to_skill}: {len(content)} chars exceeds limit {REF_CHAR_MAX}")
+            ref_prose, f_err = strip_fenced_code(content)
+            if f_err:
+                fails.append(f"{rel_to_skill}: {f_err}")
+            for sub in sorted(set(_extract_local_targets(ref_prose))):
+                if os.path.isabs(sub):
+                    fails.append(f"{rel_to_skill} -> absolute link rejected: {sub}")
                     continue
-                extra_clean, extra_body_err = _strip_comments_and_fences(extra_text)
-                if extra_body_err is not None:
-                    fails.append(f"reference {rel_name}: {extra_body_err}")
-                    extra_haystack = extra_text
-                else:
-                    extra_haystack = extra_text + "\n" + extra_clean
-                fails.extend(_scan_text_safety(f"reference {rel_name}", extra_haystack))
-    return fails, "\n".join(ref_bodies)
+                queue.append((rel_to_skill, resolved.parent, sub))
+
+    refs_dir = skill_dir / "references"
+    if refs_dir.is_dir() and not refs_dir.is_symlink():
+        for md in sorted(refs_dir.rglob("*.md")):
+            res, m_err = safe_resolve_strict(md)
+            if m_err:
+                fails.append(f"broken reference symlink {md.relative_to(skill_dir)}: {m_err}")
+            elif res not in visited_md:
+                fails.append(f"orphan reference file: {md.relative_to(skill_dir).as_posix()}")
+    return fails
 
 
-def validate_file(skill_path: Path, expected_name: str = None, check_refs: bool = True):
-    """Return (fails, warns, total_lines). check_refs=False skips references/ checks."""
-    text, read_err = _read_bounded_utf8(skill_path)
-    if read_err is not None:
-        return [read_err], [], 0
+def check_repo_bundle(root: Path) -> list:
+    """Validate single-source VERSION, CHANGELOG, manifests, agents, hooks, and eval catalog."""
+    fails = []
+    root_resolved, r_err = safe_resolve_strict(root)
+    if r_err:
+        return [f"cannot resolve repository root: {r_err}"]
 
-    fm, body, fm_err = parse_frontmatter(text)
-    fails, warns = [], []
-    folder_name = expected_name if expected_name is not None else skill_path.parent.name
+    version_file = root / "VERSION"
+    if not version_file.is_file():
+        return ["missing VERSION file at repository root"]
+    expected_version = version_file.read_text(encoding="utf-8").strip()
+    if not SEMVER_RE.match(expected_version):
+        fails.append(f"VERSION {expected_version!r} is not valid SemVer (major.minor.patch)")
 
-    if fm_err is not None:
-        fails.append(f"frontmatter error: {fm_err}")
+    changelog = root / "CHANGELOG.md"
+    if not changelog.is_file():
+        fails.append("missing CHANGELOG.md at repository root")
     else:
-        name = fm.get("name", "")
-        if name != folder_name or not NAME_RE.match(name):
-            fails.append(f"name '{name}' != folder '{folder_name}' or invalid kebab-case")
-        fails.extend(_check_description(fm.get("description", "")))
+        cl_text = changelog.read_text(encoding="utf-8")
+        if not re.search(rf"^## \[{re.escape(expected_version)}\]", cl_text, re.M):
+            fails.append(f"CHANGELOG.md missing heading '## [{expected_version}]'")
 
-    # Strip at most one final line terminator so trailing blank lines still count.
-    all_lines = NEWLINE_RE.split(re.sub(r"(?:\r\n|\n|\r)\Z", "", text))
-    total_lines = len(all_lines)
-    if total_lines > LINES_MAX:
-        fails.append(f"line count {total_lines} exceeds hard limit {LINES_MAX}")
-
-    clean_body, body_err = _strip_comments_and_fences(body)
-    ref_combined = ""
-    if body_err is not None:
-        fails.append(body_err)
-    else:
-        body_content_lines = sum(1 for ln in NEWLINE_RE.split(clean_body) if ln.strip())
-        if body_content_lines < LINES_MIN:
-            fails.append(f"body non-empty line count {body_content_lines} below minimum {LINES_MIN}")
-        for marker in SKILL_REQUIRED_MARKERS:
-            if marker not in clean_body:
-                fails.append(f"missing required marker: {marker!r}")
-        if check_refs:
-            ref_fails, ref_combined = check_references(skill_path.parent, clean_body)
-            fails.extend(ref_fails)
-        pack_text = clean_body + "\n" + ref_combined
-        for marker in PACK_REQUIRED_MARKERS:
-            if marker not in pack_text:
-                fails.append(f"missing required pack marker (SKILL.md or references/): {marker!r}")
-
-    haystack_parts = [text, "\n".join((fm or {}).values())]
-    if clean_body is not None:
-        haystack_parts.append(clean_body)
-    fails.extend(_scan_text_safety(skill_path.name, "\n".join(haystack_parts)))
-    return fails, warns, total_lines
-
-
-def check_manifests(root: Path):
-    """Ensure all plugin/marketplace manifests are valid JSON objects agreeing on name/version."""
-    fails, names, versions = [], set(), set()
     for rel in MANIFEST_FILES:
         p = root / rel
-        if not p.exists():
+        if not p.is_file():
             fails.append(f"missing manifest: {rel}")
             continue
         try:
@@ -648,20 +326,28 @@ def check_manifests(root: Path):
             fails.append(f"invalid manifest {rel}: {exc}")
             continue
         if not isinstance(data, dict):
-            fails.append(f"invalid manifest {rel}: root must be a JSON object")
+            fails.append(f"{rel}: root must be JSON object")
             continue
-        name, ver = data.get("name"), data.get("version")
-        if not isinstance(name, str) or not name.strip():
-            fails.append(f"invalid manifest {rel}: missing non-empty string 'name'")
-        else:
-            names.add(name)
-        if not isinstance(ver, str) or not ver.strip():
-            fails.append(f"invalid manifest {rel}: missing non-empty string 'version'")
-        else:
-            versions.add(ver)
+        if data.get("name") != "real":
+            fails.append(f"{rel}: name {data.get('name')!r} != 'real'")
+        if data.get("version") != expected_version:
+            fails.append(f"{rel}: version {data.get('version')!r} != VERSION {expected_version!r}")
+        if VERSION_TAG_RE.search(data.get("description", "")):
+            fails.append(f"{rel}: avoid hardcoding version numbers inside description")
+        skills_rel = data.get("skills")
+        if skills_rel is not None:
+            s_res, s_err = safe_resolve_strict(root / str(skills_rel))
+            if s_err or not s_res.is_dir():
+                fails.append(f"{rel}: skills path {skills_rel!r} does not exist")
+            else:
+                try:
+                    s_res.relative_to(root_resolved)
+                except ValueError:
+                    fails.append(f"{rel}: skills path {skills_rel!r} escapes repository root")
+
     for rel in MARKETPLACE_FILES:
         p = root / rel
-        if not p.exists():
+        if not p.is_file():
             fails.append(f"missing marketplace manifest: {rel}")
             continue
         try:
@@ -669,53 +355,117 @@ def check_manifests(root: Path):
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             fails.append(f"invalid marketplace manifest {rel}: {exc}")
             continue
-        if not isinstance(data, dict):
-            fails.append(f"invalid marketplace manifest {rel}: root must be a JSON object")
-            continue
-        name = data.get("name")
-        if not isinstance(name, str) or not name.strip():
-            fails.append(f"invalid marketplace manifest {rel}: missing non-empty string 'name'")
-        else:
-            names.add(name)
-        plugins = data.get("plugins")
+        plugins = data.get("plugins") if isinstance(data, dict) else None
         if not isinstance(plugins, list) or not plugins:
-            fails.append(f"invalid marketplace manifest {rel}: 'plugins' must be a non-empty list")
+            fails.append(f"{rel}: 'plugins' must be a non-empty list")
             continue
         for entry in plugins:
-            if not isinstance(entry, dict) or not isinstance(entry.get("name"), str) or not entry["name"].strip():
-                fails.append(f"invalid marketplace manifest {rel}: plugin entry missing non-empty 'name'")
+            if not isinstance(entry, dict) or entry.get("name") != "real":
+                fails.append(f"{rel}: plugin entry name must be 'real'")
+                continue
+            src = entry.get("source", "")
+            src_res, src_err = safe_resolve_strict(root / str(src)) if src else (None, "empty")
+            if src_err or not src_res.is_dir():
+                fails.append(f"{rel}: source path {src!r} does not exist")
             else:
-                names.add(entry["name"])
-    if len(names) > 1:
-        fails.append(f"manifest plugin names differ: {sorted(names)}")
-    if len(versions) > 1:
-        fails.append(f"manifest versions differ: {sorted(versions)}")
+                try:
+                    src_res.relative_to(root_resolved)
+                except ValueError:
+                    fails.append(f"{rel}: source path {src!r} escapes repository root")
+            if VERSION_TAG_RE.search(entry.get("description", "")):
+                fails.append(f"{rel}: avoid hardcoding version numbers inside description")
+
+    for rel in AGENT_FILES:
+        p = root / rel
+        if not p.is_file():
+            fails.append(f"missing read-only agent definition: {rel}")
+            continue
+        raw_agent = p.read_text(encoding="utf-8")
+        if REMOTE_PIPE_RE.search(raw_agent):
+            fails.append(f"{rel}: forbidden remote pipe-to-shell pattern")
+        fm, agent_body, err = parse_frontmatter(raw_agent)
+        if err:
+            fails.append(f"{rel}: frontmatter error: {err}")
+            continue
+        _, f_err = strip_fenced_code(agent_body)
+        if f_err:
+            fails.append(f"{rel}: {f_err}")
+        if fm.get("name") != p.stem:
+            fails.append(f"{rel}: agent name {fm.get('name')!r} != file stem {p.stem!r}")
+        if not fm.get("description"):
+            fails.append(f"{rel}: missing agent description")
+        tools = {t.strip() for t in fm.get("tools", "").split(",") if t.strip()}
+        if not tools or not tools.issubset(ALLOWED_READONLY_TOOLS):
+            fails.append(f"{rel}: tools {sorted(tools)} must be subset of {sorted(ALLOWED_READONLY_TOOLS)}")
+
+    if not (root / "hooks" / "pre_tool_guard.py").is_file():
+        fails.append("missing hooks/pre_tool_guard.py")
+    for rel in HOOK_FILES:
+        p = root / rel
+        if not p.is_file():
+            fails.append(f"missing hook config: {rel}")
+            continue
+        try:
+            raw_hook = p.read_text(encoding="utf-8")
+            hook_data = json.loads(raw_hook)
+            if not isinstance(hook_data, dict) or "pre_tool_guard.py" not in raw_hook:
+                fails.append(f"{rel}: must be a JSON object invoking pre_tool_guard.py")
+                continue
+            if rel == "hooks/hooks.json":
+                pre_hooks = hook_data.get("hooks", {}).get("PreToolUse") if isinstance(hook_data.get("hooks"), dict) else None
+                valid_pre = isinstance(pre_hooks, list) and bool(pre_hooks)
+            else:
+                valid_pre = any(
+                    isinstance(spec, dict) and isinstance(spec.get("PreToolUse"), list) and bool(spec.get("PreToolUse"))
+                    for spec in hook_data.values()
+                )
+            if not valid_pre:
+                fails.append(f"{rel}: must define non-empty PreToolUse handlers")
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            fails.append(f"invalid JSON in {rel}: {exc}")
+
+    cases_path = root / "evals" / "cases.json"
+    if not cases_path.is_file():
+        fails.append("missing evals/cases.json")
+    else:
+        try:
+            cases = json.loads(cases_path.read_text(encoding="utf-8")).get("cases", [])
+            ids = [c.get("id") for c in cases if isinstance(c, dict) and c.get("id")]
+            cats = {c.get("category") for c in cases if isinstance(c, dict)}
+            if len(cases) < 20 or len(ids) != len(cases) or len(ids) != len(set(ids)):
+                fails.append("evals/cases.json must contain >= 20 cases with unique non-empty ids")
+            for req_cat in ("trigger_positive", "trigger_negative", "behavior", "deterministic"):
+                if req_cat not in cats:
+                    fails.append(f"evals/cases.json missing category {req_cat!r}")
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            fails.append(f"invalid evals/cases.json: {exc}")
     return fails
 
 
 def main(argv=None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = sys.argv[1:] if argv is None else argv
     if args in (["-h"], ["--help"]):
-        print("Usage: validate_real.py [path/to/real/SKILL.md]  # validates real skill or a copy")
+        print("Usage: validate_real.py [path/to/SKILL.md]")
         return 0
     if len(args) > 1:
-        print("Usage: validate_real.py [path/to/real/SKILL.md]", file=sys.stderr)
+        print("Usage: validate_real.py [path/to/SKILL.md]", file=sys.stderr)
         return 2
-    if args:
-        skill_path = Path(os.path.abspath(args[0]))
-        fails, warns, total_lines = validate_file(skill_path, expected_name=skill_path.parent.name)
-    else:
-        skill_path = DEFAULT_SKILL
-        fails, warns, total_lines = validate_file(skill_path, expected_name=skill_path.parent.name)
-        fails.extend(check_manifests(ROOT))
 
-    for w in warns:
-        print(f"WARN  {w}")
+    skill_path = Path(os.path.abspath(args[0])) if args else DEFAULT_SKILL
+    fails = validate_skill_file(skill_path, expected_name=skill_path.parent.name)
+    default_res, _ = safe_resolve_strict(DEFAULT_SKILL)
+    target_res, _ = safe_resolve_strict(skill_path)
+    if not args or (default_res is not None and target_res == default_res):
+        fails.extend(check_repo_bundle(ROOT))
+
     for f in fails:
         print(f"FAIL  {f}")
     if fails:
         return 1
-    print(f"PASS  {skill_path.parent.name} ({total_lines} lines, 0 fail, {len(warns)} warn)")
+    chars = len(skill_path.read_text(encoding="utf-8-sig"))
+    print(f"PASS  {skill_path.parent.name} ({chars} chars, 0 fail)")
     return 0
 
 

@@ -5,7 +5,7 @@
     {
       "name": "real",
       "source": "./",
-      "description": "Strict solo-developer engineering & review skill (v0.2.0): minimal coding taste, two-space discipline, Red-Green + runtime checks, red/blue pre-prod gate, and idle audit."
+      "description": "Opinionated solo-dev & senior engineering skill: minimal coding taste, deterministic scripts, safety hooks, red/blue pre-prod gate, and read-only audit."
     }
   ]
 }

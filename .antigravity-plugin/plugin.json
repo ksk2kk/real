@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "real",
   "displayName": "real",
-  "version": "0.2.0",
-  "description": "Strict solo-developer engineering & review skill: minimal coding taste, two-space discipline, Red-Green + runtime checks, pre-prod red/blue gate (real ship), re-review after veto, legacy blame (where is the shit), and idle read-only audit (real audit).",
+  "version": "0.3.0",
+  "description": "Opinionated solo-dev & senior engineering skill: minimal coding taste, deterministic scripts, SHIT.md legacy ledger, main-agent read-only server inspection, safety hooks, pre-prod red/blue gate (real ship), git blame tracing (real blame), and read-only audit (real audit).",
   "author": { "name": "ksk2kk" }
 }

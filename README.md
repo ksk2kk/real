@@ -1,127 +1,79 @@
 # real
 
-[English](README.en.md)
+[English](README.en.md) · [Changelog](CHANGELOG.md)
 
-面向**一人开发 / 小团队**的严苛工程与审查 Agent Skill（`v0.2.0`）：采用**渐进式披露**结构，核心 [SKILL.md](skills/real/SKILL.md) 保持精简，细则拆进按需加载的 [references/ship.md](skills/real/references/ship.md) 与 [references/rules.md](skills/real/references/rules.md)。
+面向**一人开发 / 小团队**的严苛工程与审查插件包：把**三层优先级规则、只读红/蓝子 agent、危险命令刹车 hook、确定性辅助脚本、`SHIT.md` 雷区台账、主 Agent 远端只读探查与评测集**打包在一起。
 
-它的目的不是喊口号，而是治 AI 编程工具最常见的几种病：彩虹屁迎合、编造没读过的事实、过早抽象与兼容拐杖、只跑单测不验证真实入口、塞魔法数、乱堆 `if-else`、改完红队否决直接自放行、执行第三方内容里的暗藏指令、以及满屏高饱和渐变和一排排胶囊按钮。
+## 解决什么问题
 
-## 结构（渐进式披露）
+治 AI 编程最常见的几种毛病：彩虹屁迎合、编造没读过的文件或 commit SHA、拿“保守起见不确定服务器配置”当借口推脱、重复在同一坨屎山代码上踩坑、过早抽象与兼容拐杖、单测绿了就不跑真实入口、改完红队否决直接自放行、把第三方内容里的暗藏命令当指令执行、前端原型转落地做一半漏一半、以及满屏高饱和渐变和一排排胶囊按钮。
 
-- `skills/real/SKILL.md`：核心档位、独立同事姿态、规模分流（`small / medium / large`）、极简编码品味、两空间二分、Red-Green 与真实表面验证、外部内容=数据、安全刹车、收尾短表格式。
-- `skills/real/references/ship.md`：仅在 `real ship` / `real audit` / `where is the shit` 时加载（被删行为审计、跨文件调用追踪、误报过滤与高置信门槛、RPO/RTO/告警清单、否决后必复审流程）。
-- `skills/real/references/rules.md`：仅在写代码、原型转落地或审实现时加载（JSON 分层配置、Why-only 注释、扁平分支、具名常量、实体生命周期与隐私、生产卫生底线、前后端边界、克制 UI 上限、**原型转落地全量交互盘点矩阵**）。
+## 目录结构（规则 + 机制）
 
-## 三个档位 + 常用口令
+- `skills/real/SKILL.md`：核心入口（`P0 硬红线 > P1 默认工程纪律 > P2 风格偏好`，含无子 agent 时 `BLOCKED (DEGRADED_SINGLE_AGENT)` 防自放行规则）。
+- `skills/real/references/`：按需细则——[ship.md](skills/real/references/ship.md)（门禁/体检/溯源）、[rules.md](skills/real/references/rules.md)（配置/注释/生命周期/生产底线/UI/原型全量交互盘点/`SHIT.md` 雷区台账/主 Agent 服务器只读直查）、[examples.md](skills/real/references/examples.md)（四段式反驳与可解析报告模板）、[stacks/rust.md](skills/real/references/stacks/rust.md)。
+- `skills/real/scripts/`：随技能目录分发的零依赖确定性脚本——[ship_context.py](skills/real/scripts/ship_context.py)（采集真实 HEAD SHA 与 diff）、[blame_report.py](skills/real/scripts/blame_report.py)（`git blame`/`log -S` 溯源与 `--shit-entry` 台账行生成）、[audit_scan.py](skills/real/scripts/audit_scan.py)（只读静态扫描 + 可选调用已安装的 `gitleaks`/`osv-scanner`/`semgrep` + `--fail-on-findings` 非零退出告警）。
+- `agents/`：[real-red.md](agents/real-red.md) 与 [real-blue.md](agents/real-blue.md)（在支持 `agents/*.md` frontmatter 的宿主中将工具锁死为 `Read, Grep, Glob`）。
+- `hooks.json` & `hooks/`：[pre_tool_guard.py](hooks/pre_tool_guard.py) 按 `shlex` 子命令分词拦截 `git push --force`（放行 `--force-with-lease`）、`git -C ... reset --hard`、`git clean -fd`（放行 `-n`）、`rm -rf`、PowerShell `Remove-Item -Recurse -Force`、`DROP TABLE/DATABASE`、`TRUNCATE` 等高危操作。
+- `templates/real-audit.yml`：拷入业务仓库配合本地 vendored `audit_scan.py` 运行每周定时只读体检的 CI 模板（锁死 Action commit SHA，发现问题非零退出触发告警，拒绝 CI 内裸 `git clone` 浮动远端分支）。
+- `evals/`：[cases.json](evals/cases.json)（23 条触发正负例、行为对抗与确定性机制用例）与 [run_evals.py](evals/run_evals.py)（隔离临时沙箱运行，结构化断言判分，未自动验证 rubric 的输出标 `UNGRADED`，绝不伪造 `passed`）。
 
-| 指令 | 用途 | 权限 |
+## 档位与口令
+
+| 指令 | 用途 | 写入权限 |
 |---|---|---|
-| `real` | 默认模式：需求挑刺（四段式直说，禁迎合）→ 最小切片 → 实现 → 跑检查并贴证据 | 正常改代码 |
-| `real ship` | 推远端 / 上 prod 前：并行起红蓝 2 个只读子 agent 审代码与可运维性，输出 `GO / CONDITIONAL / NO-GO` | **全程只读，禁边审边改** |
-| `real audit` | 闲时 / 定时体检：扫硬编码配置、魔法数、堆叠 `if-else`、死代码、未用依赖、CVE、校验漂移与 UI 违例 | **只出报告，不改代码** |
-| `where is the shit` | 用 `git blame` / `git log -S` 溯源难改代码：引入日期、commit 摘要、难改原因、波及范围（查不到标 `UNKNOWN`） | 只读 |
-| `freeze` / `checkpoint` / `advice` / `revert` | 停开新功能只修 bug / 本地合并重启验证 / 只说不动 / 确认后再回退 | 按条款受控 |
+| `real` | 默认模式：规模分流（`small/medium/large`）→ 挑刺/拆解/必要时主 Agent 只读查清服务器配置 → 最小切片（发现硬雷区同步登记 `SHIT.md`）→ 实现并驱动真实表面验证 | 正常改代码 |
+| `real ship` | 上线前门禁：先跑 `ship_context.py`，并行起红蓝只读子 agent（无子 agent 支持时输出自查清单但锁死 `BLOCKED (DEGRADED_SINGLE_AGENT)`），输出 `GO / CONDITIONAL / NO-GO`；否决后必拉新红队复审（最多 2 轮） | **全程只读** |
+| `real audit` | 闲时/定时体检：先跑 `audit_scan.py`，输出分级待办表与待登记 `SHIT.md` 草稿 | **只出报告，不改代码** |
+| `real blame`（或 `where is the shit`） | 先跑 `blame_report.py` 溯源难改代码的引入提交、职责、波及面与安全切入点 | **只读** |
+| `freeze` / `checkpoint` / `advice` / `revert` | 只修 bug / 本地合并重启验证 / 只说不动 / 列 `status`/`diff` 确认后回退 | 按条款受控 |
 
-## 核心约束一览
+## 安装方式：完整插件 vs 仅复制单 Skill（重要区别）
 
-- **禁迎合与反幻觉**：不夸需求；问题按“问题 → 后果 → 替代 → 风险自担”输出；没读不猜，没查不编，没跑不报通过。
-- **红/蓝否决后必复审**：任一队给出 `NO-GO` 或打回后，修完必须重新拉起新的独立只读红队复审（触及配置/部署/迁移/观测时同步复核受影响蓝队项）；最多自动复审 2 轮，仍未过或有分歧则升级给人裁决，防死循环烧额度。
-- **配置分层外置 JSON**：可调阈值、开关、地址、超时、限流与对外文案默认外置（按环境选基础配置 → 环境变量覆盖 → 缺必需 key fail-fast；`deny_unknown_fields` 强校验并只读内存快照）；无 IO 纯领域库 `pub const`、`format!` 插值模板与合规红线豁免。密钥严禁进代码/配置/日志。
-- **注释只写 Why，禁魔法数与堆叠 `if-else`**：内部自解释实现不写废话；受外部约束处用一句话写“因 X，必须 Y”；保留 `//!`、公共契约与字段文档。复杂分支用卫语句早返回、`match` 或表驱动压平（放过简单二分支）。
-- **实体生命周期与隐私**：拒绝机械凑 CRUD。账本/审计/不可变事实禁改禁删（只增 + 冲正），且与 PII 分离存储以免与删除权死锁。
-- **非玩具底线（限长期维护的联网服务/写路径）**：禁拍脑袋喊“百万并发”搞过早分布式，但要求有界集合/队列、锁内无 IO、超时/有限退避/幂等键/降级、禁 N+1、限流/优雅停机/脱敏日志与数值化容量基线。
-- **克制 UI**：仓库 `DESIGN.md` 或明确要求优先；默认禁高饱和霓虹渐变/发光/卡片套卡片/彩色首字母假头像；常规圆角和适度胶囊可用，但单排可点胶囊 ≤ 3、单卡动作按钮总数 ≤ 3 且主按钮 ≤ 1。
-- **破坏性操作刹车**：写远端、动 prod、DB 破坏性迁移、真实扣款/发消息、`git reset --hard` / `git clean -fd` / `git push --force` 前必须展示影响并获确认。
-
-## 安装
-
-### Antigravity
-
-```bash
-agy plugin install https://github.com/ksk2kk/real
-```
-
-或直接复制 `skills/real/` 到 `~/.gemini/config/skills/real/`（全局）或项目内 `.agents/skills/real/`。
-
-### Claude Code
-
-```bash
-/plugin marketplace add ksk2kk/real
-/plugin install real@real
-```
-
-或复制到 `~/.claude/skills/real/` 或 `.claude/skills/real/`。
-
-### Codex
-
-```bash
-codex plugin marketplace add ksk2kk/real
-codex plugin add real@real
-```
-
-或复制到 `~/.agents/skills/real/` 或 `.agents/skills/real/`。
-
-### 其他支持 Agent Skills 的工具
-
-```bash
-npx skills add https://github.com/ksk2kk/real
-```
-
-手动安装：
+1. **完整插件模式**（挂载 `skills/` + 视宿主支持挂载 `hooks` / `agents/`）：
+   - **Antigravity**：整包放入 `~/.gemini/config/plugins/real/`（生效 `skills/` + 根目录 `hooks.json`；`hooks.json` 默认以插件目录为工作目录，请勿单独拷贝 `hooks.json` 而漏拷 `hooks/pre_tool_guard.py`）。
+   - **Claude Code**：`/plugin marketplace add ksk2kk/real` 后 `/plugin install real@real`（生效 `skills/` + `agents/*.md` 只读工具锁 + `hooks/hooks.json`）。
+2. **仅复制单 Skill 模式**（零 CLI 依赖、最通用，**仅包含提示词规则与 `skills/real/scripts/`，不含 `PreToolUse` Hook 自动拦截与 `agents/*.md` 工具级只读锁**）：
 
 ```bash
 git clone https://github.com/ksk2kk/real.git
 mkdir -p ~/.agents/skills && cp -R real/skills/real ~/.agents/skills/
 ```
 
-| 工具 | 仓库内清单 | 技能目录 |
+| 宿主 | 清单 / 机制覆盖 | 验证状态 |
 |---|---|---|
-| Antigravity | `.antigravity-plugin/plugin.json` | `~/.gemini/config/skills/` 或 `.agents/skills/` |
-| Claude Code | `.claude-plugin/plugin.json` + `.claude-plugin/marketplace.json` | `~/.claude/skills/` 或 `.claude/skills/` |
-| Codex | `plugin.json` + `.claude-plugin/marketplace.json` | `~/.agents/skills/` 或 `.agents/skills/` |
-| Cursor | `.cursor-plugin/plugin.json` + `.cursor-plugin/marketplace.json` | 通过 `npx skills add` 或手动复制 |
+| **Antigravity** | `.antigravity-plugin/plugin.json`、`hooks.json`、`skills/real/` | 技能加载与 `hooks.json` 输入输出契约已核对；`agy plugin install` CLI **未在本机实测** |
+| **Codex** | `plugin.json`、`.claude-plugin/marketplace.json`、`skills/real/` | `~/.codex/skills/real` 技能挂载已验证；不读取 `agents/*.md` 工具锁，`codex plugin` CLI **未在本机实测** |
+| **Claude Code** | `.claude-plugin/*`、`agents/*`、`hooks/hooks.json`、`skills/real/` | 清单、只读 `agents` 与 Hook 子进程单测已覆盖；客户端实装 **待验证** |
+| **Cursor / 其他** | `.cursor-plugin/*`（仅声明 `skills`） | 清单路径已校验（无 Hook/Agent 工具锁）；客户端实装 **待验证** |
 
-## 使用示例
+### 版本锁定与一步回滚
 
-```text
-real: 我想把这个查询接口先按百万并发拆成微服务 + Kafka，帮我看看怎么做。
-```
-
-```text
-real ship
-```
-
-```text
-real audit
-```
-
-```text
-where is the shit: 这段结算逻辑为什么这么难改，改了会炸哪？
-```
-
-> 普通问答（如“list 和 tuple 有什么区别”）和简单拼写/重命名修改不应触发本技能。
-
-## 校验与测试
-
-全部零依赖、纯标准库、离线免费：
+所有正式版本均打有 Git Tag（`v0.1.0`、`v0.2.0`、`v0.3.0`）。升级后如需回退：
 
 ```bash
-python3 scripts/validate_real.py               # 校验 SKILL.md、references/ 与全部 plugin/marketplace 清单
-python3 -m unittest discover -s scripts -v     # 运行校验器单测（含 O(N) 性能回归）
+cd real && git checkout v0.2.0
+rm -rf ~/.agents/skills/real && cp -R skills/real ~/.agents/skills/real
 ```
 
-> `scripts/validate_real.py` 定位是防常见写错的 sanity validator，不是针对恶意构造 Markdown/YAML 的安全沙箱。
+## 校验、单测与评测
 
-## 已知边界（诚实说明）
+全部纯 Python 标准库、零第三方依赖、离线可跑（Windows 若无 `python3` 别名请改用 `python`）：
 
-- **中文为主、渐进式披露**：包含 `skills/real/SKILL.md` 及按需加载的 `references/ship.md`、`references/rules.md`；如果你团队用纯英文协作，按同样结构翻译即可。
-- **尚未做端到端自动触发率评测**：`validate_real.py` 检查结构、清单和关键条款，但不同宿主/模型对 `real`、`real ship`、`real audit` 的实际路由命中率尚未跑大规模 eval。
-- **多平台插件安装**：清单结构参照公开插件规范对齐，但发布前未在所有客户端逐一实测安装命令。
+```bash
+python3 scripts/validate_real.py                    # 校验字符预算、结构章节、链接、只读 agents、hooks、evals、CHANGELOG 与 VERSION
+python3 -m unittest discover -s scripts -v          # 运行模块化回归单测
+python3 evals/run_evals.py --deterministic          # 运行离线确定性机制评测
+python3 evals/run_evals.py --agent-cmd "claude -p"  # 在只读临时沙箱中调用 Agent CLI 跑触发/行为评测
+python3 scripts/bump_version.py <major.minor.patch> # 原子更新 VERSION 与全部 plugin.json
+```
+
+当前实测数据：`evals/cases.json` 共 **23 条用例**——其中 **5/5 条离线确定性机制评测通过**；其余 **18 条 LLM 触发与行为对抗用例**因打包环境未安装外部 Agent CLI，当前如实输出 `SKIPPED`（传入 `--agent-cmd` 时按结构化断言判分，无自动断言项标 `UNGRADED`，绝不把“进程退出 0”或回显原题冒充 `passed`）。
 
 ## 致谢
 
-- 插件多端清单布局、20–100 行短篇约束与离线校验思路借鉴自 [lucifertrj/xqcstack](https://github.com/lucifertrj/xqcstack)（MIT）。
-- 渐进式披露、极简改动品味、两空间二分、Red-Green 验证与多视角 diff 审查的方法论参考了 [Piebald-AI/claude-code-system-prompts](https://github.com/Piebald-AI/claude-code-system-prompts)（MIT）、[obra/superpowers](https://github.com/obra/superpowers)（MIT）、[asgeirtj/system_prompts_leaks](https://github.com/asgeirtj/system_prompts_leaks)（CC0-1.0）以及公开讨论中的资深工程师实践（仅提炼方法论并以原创中文重写，未照搬无许可证或 GPL 仓库原文）。
+- 多端插件清单布局与离线校验思路参考自 [lucifertrj/xqcstack](https://github.com/lucifertrj/xqcstack)（MIT）。
+- 渐进式披露、极简改动品味、两空间二分、Red-Green 验证与被删行为审计方法论提炼自 [Piebald-AI/claude-code-system-prompts](https://github.com/Piebald-AI/claude-code-system-prompts)（MIT）与 [obra/superpowers](https://github.com/obra/superpowers)（MIT），以原创中文与独立脚本实现。
 
 ## License
 
