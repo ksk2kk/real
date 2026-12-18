@@ -1,0 +1,11 @@
+{
+  "name": "real",
+  "owner": { "name": "ksk2kk" },
+  "plugins": [
+    {
+      "name": "real",
+      "source": "./",
+      "description": "Strict solo-developer engineering & review skill with red/blue pre-prod gate and idle audit."
+    }
+  ]
+}

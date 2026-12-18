@@ -1,0 +1,7 @@
+{
+  "name": "real",
+  "version": "0.1.0",
+  "description": "Strict solo-developer engineering & review skill: evidence-first pushback, pre-prod red/blue gate (real ship), re-review after veto, legacy blame (where is the shit), and idle read-only audit (real audit).",
+  "keywords": ["agent-skills", "code-review", "red-team", "solo-dev", "engineering"],
+  "license": "MIT"
+}
