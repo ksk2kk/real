@@ -5,7 +5,7 @@
     {
       "name": "real",
       "source": "./",
-      "description": "Strict solo-developer engineering & review skill with red/blue pre-prod gate and idle audit."
+      "description": "Strict solo-developer engineering & review skill (v0.2.0): minimal coding taste, two-space discipline, Red-Green + runtime checks, red/blue pre-prod gate, and idle audit."
     }
   ]
 }

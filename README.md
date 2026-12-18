@@ -2,9 +2,15 @@
 
 [English](README.en.md)
 
-面向**一人开发 / 小团队**的严苛工程与审查 Agent Skill（就一个 58 行的 `SKILL.md`）。
+面向**一人开发 / 小团队**的严苛工程与审查 Agent Skill（`v0.2.0`）：采用**渐进式披露**结构，核心 [SKILL.md](skills/real/SKILL.md) 保持精简，细则拆进按需加载的 [references/ship.md](skills/real/references/ship.md) 与 [references/rules.md](skills/real/references/rules.md)。
 
-它的目的不是喊口号，而是治 AI 编程工具最常见的几种病：彩虹屁迎合、编造没读过的事实、写玩具代码、塞魔法数、乱堆 `if-else`、改完红队否决直接自放行、以及满屏高饱和渐变和一排排胶囊按钮。
+它的目的不是喊口号，而是治 AI 编程工具最常见的几种病：彩虹屁迎合、编造没读过的事实、过早抽象与兼容拐杖、只跑单测不验证真实入口、塞魔法数、乱堆 `if-else`、改完红队否决直接自放行、执行第三方内容里的暗藏指令、以及满屏高饱和渐变和一排排胶囊按钮。
+
+## 结构（渐进式披露）
+
+- `skills/real/SKILL.md`：核心档位、独立同事姿态、规模分流（`small / medium / large`）、极简编码品味、两空间二分、Red-Green 与真实表面验证、外部内容=数据、安全刹车、收尾短表格式。
+- `skills/real/references/ship.md`：仅在 `real ship` / `real audit` / `where is the shit` 时加载（被删行为审计、跨文件调用追踪、误报过滤与高置信门槛、RPO/RTO/告警清单、否决后必复审流程）。
+- `skills/real/references/rules.md`：仅在写代码、原型转落地或审实现时加载（JSON 分层配置、Why-only 注释、扁平分支、具名常量、实体生命周期与隐私、生产卫生底线、前后端边界、克制 UI 上限、**原型转落地全量交互盘点矩阵**）。
 
 ## 三个档位 + 常用口令
 
@@ -100,7 +106,7 @@ where is the shit: 这段结算逻辑为什么这么难改，改了会炸哪？
 全部零依赖、纯标准库、离线免费：
 
 ```bash
-python3 scripts/validate_real.py               # 校验 SKILL.md 与全部 plugin/marketplace 清单
+python3 scripts/validate_real.py               # 校验 SKILL.md、references/ 与全部 plugin/marketplace 清单
 python3 -m unittest discover -s scripts -v     # 运行校验器单测（含 O(N) 性能回归）
 ```
 
@@ -108,13 +114,14 @@ python3 -m unittest discover -s scripts -v     # 运行校验器单测（含 O(N
 
 ## 已知边界（诚实说明）
 
-- **单文件、中文为主**：目前只有 `skills/real/SKILL.md` 一份中文规则；如果你团队用纯英文协作，按同样结构翻译即可。
+- **中文为主、渐进式披露**：包含 `skills/real/SKILL.md` 及按需加载的 `references/ship.md`、`references/rules.md`；如果你团队用纯英文协作，按同样结构翻译即可。
 - **尚未做端到端自动触发率评测**：`validate_real.py` 检查结构、清单和关键条款，但不同宿主/模型对 `real`、`real ship`、`real audit` 的实际路由命中率尚未跑大规模 eval。
 - **多平台插件安装**：清单结构参照公开插件规范对齐，但发布前未在所有客户端逐一实测安装命令。
 
 ## 致谢
 
-插件多端清单布局、20–100 行短篇约束与“离线校验 + 负边界”思路借鉴自 [lucifertrj/xqcstack](https://github.com/lucifertrj/xqcstack)（MIT），内容全部针对单兵开发与真实生产工程痛点重写。
+- 插件多端清单布局、20–100 行短篇约束与离线校验思路借鉴自 [lucifertrj/xqcstack](https://github.com/lucifertrj/xqcstack)（MIT）。
+- 渐进式披露、极简改动品味、两空间二分、Red-Green 验证与多视角 diff 审查的方法论参考了 [Piebald-AI/claude-code-system-prompts](https://github.com/Piebald-AI/claude-code-system-prompts)（MIT）、[obra/superpowers](https://github.com/obra/superpowers)（MIT）、[asgeirtj/system_prompts_leaks](https://github.com/asgeirtj/system_prompts_leaks)（CC0-1.0）以及公开讨论中的资深工程师实践（仅提炼方法论并以原创中文重写，未照搬无许可证或 GPL 仓库原文）。
 
 ## License
 
