@@ -1,8 +1,10 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "real",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Opinionated solo-dev & senior engineering skill: minimal coding taste, deterministic scripts, SHIT.md legacy ledger, main-agent read-only server inspection, safety hooks, pre-prod red/blue gate (real ship), git blame tracing (real blame), and read-only audit (real audit).",
-  "author": { "name": "ksk2kk" },
+  "author": {
+    "name": "ksk2kk"
+  },
   "license": "MIT"
 }

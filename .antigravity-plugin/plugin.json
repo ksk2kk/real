@@ -2,7 +2,9 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "real",
   "displayName": "real",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Opinionated solo-dev & senior engineering skill: minimal coding taste, deterministic scripts, SHIT.md legacy ledger, main-agent read-only server inspection, safety hooks, pre-prod red/blue gate (real ship), git blame tracing (real blame), and read-only audit (real audit).",
-  "author": { "name": "ksk2kk" }
+  "author": {
+    "name": "ksk2kk"
+  }
 }

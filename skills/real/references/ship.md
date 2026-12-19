@@ -34,7 +34,7 @@
 ## 2. 闲时只读体检（`real audit`）
 
 1. 先运行 `python3 <skill_dir>/scripts/audit_scan.py <repo_dir>`（Windows 用 `python`）获取外部扫描器状态（未安装如实标 `SKIPPED`）与本地静态信号。
-2. 结合人工只读抽查：硬编码配置与文案、魔法数、堆叠 `if-else`、预存死代码（建议先加探测日志观察再删）、未用依赖与 CVE、缺失回归测试、前后端校验漂移、违背 `DESIGN.md` 或 [rules.md](rules.md) 上限的 UI、以及尚未记入 `SHIT.md` 的高危耦合雷区（仅在报告中给出待登记草稿，不写盘）。
+2. 结合人工只读抽查：硬编码配置与文案、魔法数、堆叠 `if-else`、预存死代码（建议先加探测日志观察再删）、未用依赖与 CVE、缺失回归测试、前后端校验漂移、违背 `DESIGN.md` 或 [rules.md](rules.md) 上限的 UI、尚未记入 `SHIT.md` 的高危耦合雷区、以及陈旧或臃肿的 `AGENTS.md`（死路径、失效命令、已完成临时要求、全栈堆在根文件；仅在报告中给出拆分/瘦身草稿，不写盘）。
 3. 只输出分级待办清单，绝不自动改代码；需要 CI 定时执行时，按插件仓库根目录 `templates/real-audit.yml` 说明将 `audit_scan.py` 一并拷入目标仓库并开启 `--fail-on-findings`。
 
 ## 3. 代码溯源（`real blame` / `where is the shit`）

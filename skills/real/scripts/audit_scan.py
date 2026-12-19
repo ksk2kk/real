@@ -4,6 +4,11 @@
 Checks optional external scanners (reporting SKIPPED when absent, never faking output)
 and scans source/config files for suspected hardcoded secrets, deep branching, and TODOs.
 
+External scanner notes:
+- `osv-scanner` uses v2 CLI (`scan .`); monorepos with nested lockfiles may need `-r`.
+- `semgrep` (`--config p/default`) fetches rules over HTTPS even with `--metrics=off`
+  and shares the 60s per-scanner timeout; offline runners should install local rules.
+
 Usage: python3 skills/real/scripts/audit_scan.py [target_dir] [--run-external] [--fail-on-findings]
 """
 
@@ -46,6 +51,18 @@ def redact_text(text: str) -> str:
     return SECRET_RE.sub("[REDACTED_SECRET]", text).replace("|", "\\|")
 
 
+def redact_and_truncate(text: str, limit: int = 240) -> str:
+    redacted = redact_text((text or "").strip())
+    if len(redacted) <= limit:
+        return redacted
+    cut = redacted[:limit]
+    marker = "[REDACTED_SECRET]"
+    idx = cut.rfind("[")
+    if idx != -1 and idx > cut.rfind("]") and redacted.startswith(marker, idx):
+        cut = cut[:idx] + marker
+    return cut
+
+
 def check_external(cwd: Path, run_external: bool):
     rows = []
     any_failed = False
@@ -72,8 +89,8 @@ def check_external(cwd: Path, run_external: bool):
                 rows.append((name, "SKIPPED (no lockfiles found)", "-"))
             else:
                 any_failed = True
-                raw = ((proc.stdout or "") + " " + (proc.stderr or "")).strip()[:240]
-                rows.append((name, f"ISSUES (exit {proc.returncode})", redact_text(raw) or "-"))
+                raw = (proc.stdout or "") + " " + (proc.stderr or "")
+                rows.append((name, f"ISSUES (exit {proc.returncode})", redact_and_truncate(raw) or "-"))
         except (OSError, subprocess.TimeoutExpired) as exc:
             any_failed = True
             rows.append((name, f"ERROR ({exc})", "-"))

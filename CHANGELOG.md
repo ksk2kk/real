@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.1] - 2026-12-19
+
+### Added
+- **`AGENTS.md` drift pruning & domain splitting (`P1`)**: When `AGENTS.md` contradicts actual repository state (stale paths, deleted scripts, obsolete temporary workarounds) or stuffs dev/test/deploy rules into one bloated file, verify against source and `git log`/`git blame` and propose a concise diff for human confirmation before making a dedicated edit (never silently overwrite mid-task or weaken P0/P1 invariants). Split details into natively discovered subtree `<subdir>/AGENTS.md` or explicitly linked `docs/agents/*.md` files behind a thin root router index; read-only modes (`real audit` / `real ship`) emit drafts only.
+- **Registered `real_sleep` command (aliases: `我要睡了` / `先睡了`)**: First outputs an ordered stage progress roadmap for the 24h work window (without fabricated hour/minute estimates), then proceeds end-to-end on unambiguously safe local implementation, verification, and post-veto re-reviews without pausing for routine questions, while stopping and parking anything involving money/pricing, business architecture, severe/P0 risks, unauthorized destructive/prod/remote-push actions, or missing credentials for morning sign-off.
+- Added behavioral evals `behav-09-agents-md-drift-split` and `behav-10-sleep-autonomous-handoff` (catalog now 25 cases: 5 deterministic + 20 LLM).
+
+### Fixed
+- Pinned the Python 3.9 matrix job in `.github/workflows/validate.yml` to `ubuntu-24.04` (already committed as `d278848`).
+- Hardened `hooks/pre_tool_guard.py`: sequential `git clean` flag parsing (stops at `--`, skips `-e`/`--exclude` values and `-fde*` tails), `git push` `+refspec` force-push detection, `git checkout/restore ./`, `git --config-env`, `sudo`/`env` value-taking flags, `env -S` / `eval` / `exec` / `xargs` / `pwsh` / `powershell` unwrapping, `-Force:$true`, and fail-to-ask when nesting exceeds `MAX_RECURSION_DEPTH`.
+- Hardened `skills/real/scripts/audit_scan.py`: redact secrets *before* truncating external scanner output to 240 chars (avoiding prefix leaks), documented `osv-scanner` v2 / `semgrep p/default` HTTPS / 60s timeout caveats, and noted vanilla `ubuntu-latest` scanner skips in `templates/real-audit.yml`.
+- Tightened `behav-09-agents-md-drift-split` in `evals/cases.json` (`readonly_expected: true`, split evidence and invariant assertion groups, removed `"鉴权"` from `must_contain_any` assertions, broadened forbidden overwrite phrases).
+- Clarified full-plugin rollback instructions in `README.md` and `README.en.md`.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added

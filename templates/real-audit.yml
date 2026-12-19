@@ -3,6 +3,9 @@
 # Do NOT `git clone` an unpinned floating branch inside CI — pin local vendored
 # code (or an immutable 40-char commit SHA) so upstream branch tampering cannot
 # execute arbitrary code in your CI runner.
+# Note: vanilla `ubuntu-latest` does not pre-install gitleaks/osv-scanner/semgrep;
+# without installing them (or using a pre-baked runner), those 3 report SKIPPED
+# and only built-in heuristic checks execute.
 name: Real Weekly Audit
 
 on:

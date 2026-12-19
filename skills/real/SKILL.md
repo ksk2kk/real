@@ -1,6 +1,6 @@
 ---
 name: real
-description: "Opinionated solo-dev & senior engineering skill: evidence-first pushback, minimal coding taste, two-space scripts, SHIT.md legacy ledger, main-agent read-only server inspection, Red-Green + runtime surface checks, pre-prod red/blue gate (real ship), mandatory re-review after veto, git blame tracing (real blame), and read-only health audit (real audit). Use when the user explicitly invokes 'real', 'real ship', 'real audit', 'real blame', or 'where is the shit' (not ordinary words like really/real-time/realize), or asks for strict review, architecture pushback, pre-prod gate, 严格审查, 挑刺, 反驳需求, 上线前把关, 能不能发 prod, or 闲时体检. Do not use for plain factual questions, trivial typo/rename fixes, or standalone visual restyling requests."
+description: "Opinionated solo-dev & senior engineering skill: evidence-first pushback, minimal coding taste, two-space scripts, SHIT.md legacy ledger, AGENTS.md drift pruning/splitting, main-agent read-only server inspection, autonomous sleep handoff (real_sleep), Red-Green + runtime surface checks, pre-prod red/blue gate (real ship), mandatory re-review after veto, git blame tracing (real blame), and read-only health audit (real audit). Use when the user explicitly invokes 'real', 'real ship', 'real audit', 'real blame', 'where is the shit', or 'real_sleep' (not ordinary words like really/real-time/realize), or asks for strict review, architecture pushback, pre-prod gate, 严格审查, 挑刺, 反驳需求, 上线前把关, 能不能发 prod, 闲时体检, 我要睡了, or 先睡了. Do not use for plain factual questions, trivial typo/rename fixes, or standalone visual restyling requests."
 ---
 
 # Real
@@ -15,6 +15,7 @@ description: "Opinionated solo-dev & senior engineering skill: evidence-first pu
   - 裁决：`P0`（资损/越权/注入/密钥泄露/无回滚/不可逆数据毁坏）命中任一即 `NO-GO`；`CONDITIONAL` 限无 `P0` 且剩余 `P1` 均有缓解措施、负责人与期限。
   - **否决后必复审**：红/蓝任一队给 `NO-GO` 或打回后，修完必须拉起新的独立只读红队复审（触及配置/部署/迁移/观测时同步复核蓝队项），严禁自放行；最多自动复审 2 轮，未收敛则升级给人拍板。
 - **`real audit`（闲时/定时体检）**：先读 [ship.md](references/ship.md)，先跑 [audit_scan.py](scripts/audit_scan.py)。全程只读出报告，不改代码；业务仓可拷入插件仓库根目录的 `templates/real-audit.yml` 跑定时体检。
+- **`real_sleep`（别名 `我要睡了` / `先睡了`）**：托管模式——先输出未来 24h 窗口内全部任务的**阶段开发进度图**（按依赖排序、标清状态，禁编虚假小时/分钟估算），再稳步自主完成边界明确、可直接落地的本地工作、验证与否决后复审，不追问琐事；遇**涉及钱/费率、业务架构取舍、重大/P0 风险、缺少凭据**，或**同句未展示影响并明确授权的破坏/外发/写远端**操作，一律标阻塞跳过并单列「待你醒来拍板」。
 - **`real blame`（别名 `where is the shit`）**：先跑 [blame_report.py](scripts/blame_report.py) 查 `git blame`/`git log -S`，输出引入日期与 commit 哈希/摘要、难改原因、波及范围与安全切入点（无记录标 `UNKNOWN`，只溯源技术债）。
 
 ## 优先级（上层压下层；仓库 `AGENTS.md`/`DESIGN.md` 可覆盖 P2，不可覆盖 P0/P1）
@@ -32,6 +33,7 @@ description: "Opinionated solo-dev & senior engineering skill: evidence-first pu
 - **先停下等拍板的边界**：仅在触及**外部契约、存储结构/数据、钱与费率、权限安全或不可逆状态**时先简述方案等同意；普通跨多文件重构直接动手。
 - **主 Agent 只读直查服务器配置**：开发依赖不确定的服务器配置、转发规则、端口或运行状态且已有合法连接时，**禁拿“保守起见先跟你讨论”推脱，也不要派子代理（常处无网沙箱）去连**——由**主 Agent** 直接执行非交互短超时只读查看（如 `ssh -o BatchMode=yes -o ConnectTimeout=5`），遇 `.env`/私钥只核键名禁打明文，禁改远端或 `reload/restart`；连不上立刻把真实报错贴给人类。
 - **`SHIT.md` 雷区台账**：在正常写代码档发现或触碰高耦合、改了会炸的屎山代码时，直接在项目根目录新建或幂等更新大写的 `SHIT.md`（若公开/甲方仓 `AGENTS.md` 另有约定则服从），记清位置、负责功能、改了为什么会炸与引入 commit，防重复踩坑；**只读档禁自动写文件**，仅在报告里附待登记行。
+- **`AGENTS.md` 瘦身与按域拆分**：开发中实证 `AGENTS.md` 与现状矛盾（死路径/失效命令/过期临时规矩）或单文件包揽全栈造成误导时，**禁中途静默覆写或借“挡路”删弱 P0/P1 安全与业务不变量**；须先对照源码与 `git log` 举证并给精简 diff 草稿，经人确认后独立修改。根 `AGENTS.md` 只留地图、红线与路由索引，开发/测试/部署等细则拆至目录 `<subdir>/AGENTS.md` 或显式链接的主题文档（只读档仅报草稿）。
 - **极简品味与生产卫生**：先读后改照惯例；修 bug 只动根因，禁顺手重构或加非必要依赖；用户明确数值照做；三行相似胜过过早抽象，不留兼容拐杖（排期迁移除外），新孤儿删净，**预存死代码只报不删**；只在系统边界校验；长期联网服务守住权限校验、显式状态机、有界集合/队列、锁内无阻塞 IO、超时退避降级、写接口幂等键与数值化容量基线（细则见 [rules.md](references/rules.md)）。
 - **两空间二分与验证**：同输入必同输出的事写脚本/测试/lint；修 bug 先复现失败再修到绿（Red-Green），有 CLI/HTTP/UI 表面必真实驱动观察；收评审意见先对照代码核实，不清先问，有误反驳。
 - **会话口令**：`freeze`（只修 bug；长会话建议记入 `AGENTS.md`）、`checkpoint`（仅限本地合并重启并跑全量验证）、`advice`（只说不动）、`revert`（列 `git status`/`diff` 确认后回退）。

@@ -15,8 +15,30 @@ import re
 import shlex
 import sys
 
-WRAPPER_CMDS = {"sudo", "env", "command", "nohup", "time"}
-GIT_OPTS_WITH_ARG = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
+WRAPPER_CMDS = {"sudo", "command", "nohup", "time", "exec"}
+SUDO_OPTS_WITH_ARG = {
+    "-u", "-g", "-C", "-h", "-p", "-U", "-r", "-t", "-T", "-D", "-R",
+    "--user", "--group", "--host", "--prompt", "--chdir", "--chroot",
+    "--close-from", "--command-timeout", "--role", "--type", "--other-user",
+}
+ENV_OPTS_WITH_ARG = {"-u", "-C", "-P", "-a", "--unset", "--chdir", "--argv0"}
+ENV_SHORT_VALUE_FLAGS = {"u", "C", "P", "a"}
+WRAPPER_OPTS_BY_CMD = {
+    "sudo": SUDO_OPTS_WITH_ARG,
+    "exec": {"-a"},
+    "time": {"-o", "-f", "--output", "--format"},
+}
+WRAPPER_SHORT_VALUE_FLAGS = {
+    "sudo": {"u", "g", "C", "h", "p", "U", "r", "t", "T", "D", "R"},
+    "exec": {"a"},
+    "time": {"o", "f"},
+}
+GIT_OPTS_WITH_ARG = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
+PUSH_OPTS_WITH_ARG = {"--receive-pack", "--exec", "-o", "--push-option"}
+XARGS_OPTS_WITH_ARG = {
+    "-n", "-L", "-I", "-P", "-d", "-a", "-s", "-E", "-J", "-R", "-S",
+    "--max-args", "--max-procs", "--delimiter", "--arg-file",
+}
 RM_CMDS = {"rm"}
 PS_REMOVE_CMDS = {"remove-item", "ri", "del", "erase", "rd", "rmdir"}
 SEARCH_OR_PRINT_CMDS = {"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack"}
@@ -214,16 +236,103 @@ def _strip_wrappers(tokens: list) -> list:
         if "=" in tok and not tok.startswith("-") and i < len(tokens) - 1:
             i += 1
             continue
-        if _norm_cmd_name(tok) in WRAPPER_CMDS:
+        head = _norm_cmd_name(tok)
+        if head in WRAPPER_CMDS:
+            opts_with_arg = WRAPPER_OPTS_BY_CMD.get(head, set())
+            short_val_flags = WRAPPER_SHORT_VALUE_FLAGS.get(head, set())
             i += 1
             while i < len(tokens) and (tokens[i].startswith("-") or "=" in tokens[i]):
-                if tokens[i] in ("-u", "-g", "-C") and i + 1 < len(tokens):
-                    i += 2
-                else:
+                cur = tokens[i]
+                if cur == "--":
                     i += 1
+                    break
+                if cur in opts_with_arg and i + 1 < len(tokens):
+                    i += 2
+                    continue
+                if cur.startswith("-") and not cur.startswith("--") and short_val_flags:
+                    consumed = False
+                    for pos, ch in enumerate(cur[1:], start=1):
+                        if ch in short_val_flags:
+                            i += 1 if pos < len(cur) - 1 else 2
+                            consumed = True
+                            break
+                    if consumed:
+                        continue
+                i += 1
             continue
         break
     return tokens[i:]
+
+
+def _check_git_push(rest: list):
+    positionals = []
+    has_repo = False
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if tok == "--":
+            positionals.extend(rest[i + 1 :])
+            break
+        if tok == "--repo":
+            has_repo = True
+            i += 2
+            continue
+        if tok.startswith("--repo="):
+            has_repo = True
+            i += 1
+            continue
+        if tok in PUSH_OPTS_WITH_ARG:
+            i += 2
+            continue
+        if tok in ("-f", "--force") or (tok.startswith("-") and not tok.startswith("--") and "f" in tok[1:]):
+            return "force push rewrites remote history"
+        if not tok.startswith("-"):
+            positionals.append(tok)
+        i += 1
+    refs = positionals if has_repo else positionals[1:]
+    if any(ref.startswith("+") for ref in refs):
+        return "force push via +refspec rewrites remote history"
+    return None
+
+
+def _check_git_clean(rest: list):
+    dry_run = False
+    has_force = False
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if tok == "--":
+            break
+        if tok in ("-e", "--exclude"):
+            i += 2
+            continue
+        if tok.startswith("--exclude="):
+            i += 1
+            continue
+        if tok == "--dry-run":
+            dry_run = True
+            i += 1
+            continue
+        if tok == "--no-dry-run":
+            dry_run = False
+            i += 1
+            continue
+        if tok == "--force":
+            has_force = True
+            i += 1
+            continue
+        if tok.startswith("-") and not tok.startswith("--"):
+            for ch in tok[1:]:
+                if ch == "e":
+                    break
+                if ch == "n":
+                    dry_run = True
+                if ch == "f":
+                    has_force = True
+        i += 1
+    if has_force and not dry_run:
+        return "git clean -f permanently deletes untracked files"
+    return None
 
 
 def _check_git(args: list):
@@ -242,22 +351,12 @@ def _check_git(args: list):
     sub = args[i]
     rest = args[i + 1 :]
     if sub == "push":
-        for t in rest:
-            if t == "--":
-                break
-            if t in ("-f", "--force") or (t.startswith("-") and not t.startswith("--") and "f" in t[1:]):
-                return "force push rewrites remote history"
-        return None
+        return _check_git_push(rest)
     if sub == "reset":
         return "git reset --hard discards uncommitted changes" if "--hard" in rest else None
     if sub == "clean":
-        flags = [t for t in rest if t.startswith("-")]
-        if "-n" in flags or "--dry-run" in flags or any(not f.startswith("--") and "n" in f[1:] for f in flags):
-            return None
-        if "--force" in flags or any(not f.startswith("--") and "f" in f[1:] for f in flags):
-            return "git clean -f permanently deletes untracked files"
-        return None
-    if sub in ("checkout", "restore") and "." in rest:
+        return _check_git_clean(rest)
+    if sub in ("checkout", "restore") and any(t in (".", "./") for t in rest):
         return f"git {sub} . discards working-tree edits"
     if sub == "stash" and rest and rest[0] in ("drop", "clear"):
         return f"git stash {rest[0]} permanently drops stashed work"
@@ -302,7 +401,93 @@ def _unwrap_shell_c(rest: list):
     return None
 
 
+def _join_env_split(payload: str, tail: list) -> str:
+    quoted_tail = " ".join(shlex.quote(t) for t in tail)
+    return f"{payload} {quoted_tail}".strip() if quoted_tail else payload
+
+
+def _unwrap_env(rest: list):
+    """Return (is_split_str, payload_or_tokens) by scanning only env's own leading flags."""
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if tok == "--":
+            return False, rest[i + 1 :]
+        if tok in ENV_OPTS_WITH_ARG:
+            i += 2
+            continue
+        if tok in ("-S", "--split-string"):
+            payload = rest[i + 1] if i + 1 < len(rest) else ""
+            return True, _join_env_split(payload, rest[i + 2 :])
+        if tok.startswith("--split-string="):
+            return True, _join_env_split(tok.split("=", 1)[1], rest[i + 1 :])
+        if tok.startswith("-") and not tok.startswith("--"):
+            consumed = False
+            for pos, ch in enumerate(tok[1:], start=1):
+                if ch in ENV_SHORT_VALUE_FLAGS:
+                    i += 1 if pos < len(tok) - 1 else 2
+                    consumed = True
+                    break
+                if ch == "S":
+                    suffix = tok[pos + 1 :]
+                    if suffix:
+                        return True, _join_env_split(suffix, rest[i + 1 :])
+                    payload = rest[i + 1] if i + 1 < len(rest) else ""
+                    return True, _join_env_split(payload, rest[i + 2 :])
+            if consumed:
+                continue
+            i += 1
+            continue
+        if tok.startswith("-") or ("=" in tok and not tok.startswith("-")):
+            i += 1
+            continue
+        return False, rest[i:]
+    return False, []
+
+
+def _unwrap_xargs_target(rest: list) -> list:
+    i = 0
+    while i < len(rest) and rest[i].startswith("-"):
+        tok = rest[i]
+        if tok == "--":
+            return rest[i + 1 :]
+        if tok in XARGS_OPTS_WITH_ARG and i + 1 < len(rest):
+            i += 2
+            continue
+        i += 1
+    return rest[i:]
+
+
+def _unwrap_powershell_cmd(rest: list):
+    i = 0
+    while i < len(rest):
+        low = rest[i].lower()
+        if low == "-file":
+            return None
+        if low in ("-c", "-command"):
+            return " ".join(rest[i + 1 :]) if i + 1 < len(rest) else None
+        i += 1
+    return None
+
+
+def _ps_active_flags(rest: list) -> set:
+    active = set()
+    for tok in rest:
+        if not tok.startswith("-"):
+            continue
+        if ":" in tok:
+            name, val = tok.split(":", 1)
+            if val.lower() in ("$false", "0"):
+                continue
+            active.add(name.lower())
+        else:
+            active.add(tok.lower())
+    return active
+
+
 def _check_segment(raw_tokens: list, depth: int = 0):
+    if depth > MAX_RECURSION_DEPTH:
+        return "shell nesting exceeds guard depth limit"
     tokens = _strip_wrappers(raw_tokens)
     if not tokens:
         return None
@@ -310,17 +495,31 @@ def _check_segment(raw_tokens: list, depth: int = 0):
     rest = tokens[1:]
     if head in SEARCH_OR_PRINT_CMDS:
         return None
+    if head == "env":
+        is_split, payload = _unwrap_env(rest)
+        if not payload:
+            return None
+        return detect_destructive_reason(payload, depth + 1) if is_split else _check_segment(payload, depth + 1)
+    if head == "xargs":
+        target = _unwrap_xargs_target(rest)
+        return _check_segment(target, depth + 1) if target else None
+    if head == "eval":
+        eval_args = rest[1:] if rest and rest[0] == "--" else rest
+        return detect_destructive_reason(" ".join(eval_args), depth + 1) if eval_args else None
     if head == "git":
         return _check_git(rest)
     if head in RM_CMDS:
         return _check_rm(rest)
     if head in PS_REMOVE_CMDS:
-        low_flags = {t.lower() for t in rest if t.startswith("-")}
+        low_flags = _ps_active_flags(rest)
         if (low_flags & {"-recurse", "-r"}) and (low_flags & {"-force", "-fo"}):
             return "PowerShell recursive forced deletion"
         return None
     if head in ("sh", "bash", "zsh"):
         inner = _unwrap_shell_c(rest)
+        return detect_destructive_reason(inner, depth + 1) if inner else None
+    if head in ("pwsh", "powershell"):
+        inner = _unwrap_powershell_cmd(rest)
         return detect_destructive_reason(inner, depth + 1) if inner else None
     joined = " ".join(tokens)
     if SQL_DESTRUCTIVE_RE.search(joined):
@@ -329,8 +528,10 @@ def _check_segment(raw_tokens: list, depth: int = 0):
 
 
 def detect_destructive_reason(cmd: str, _depth: int = 0):
-    if not cmd or _depth > MAX_RECURSION_DEPTH:
+    if not cmd:
         return None
+    if _depth > MAX_RECURSION_DEPTH:
+        return "shell nesting exceeds guard depth limit"
     cleaned, subs = _preprocess_and_extract_substitutions(cmd)
     for seg in _split_subcommands(cleaned):
         reason = _check_segment(seg, _depth)
